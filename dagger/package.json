@@ -11,11 +11,13 @@
   "dependencies": {
     "@dagger.io/dagger": "0.21.8"
   },
-  "//overrides": "Force adm-zip >=0.6.0 (CVE-2026-39244 / GHSA-xcpc-8h2w-3j85, HIGH) pulled transitively via @dagger.io/dagger, and @opentelemetry/core >=2.8.0 (GHSA-8988-4f7v-96qf, unbounded W3C Baggage memory). Remove once the dagger SDK bumps them upstream.",
+  "//overrides": "Force adm-zip >=0.6.0 (CVE-2026-39244 / GHSA-xcpc-8h2w-3j85, HIGH) pulled transitively via @dagger.io/dagger, and @opentelemetry/core >=2.8.0 (GHSA-8988-4f7v-96qf, unbounded W3C Baggage memory). cross-spawn and tar are pinned past their current advisory ranges (GHSA-ghv9-86vm-4v8m and the node-tar cluster, both reached via @dagger.io/dagger -> execa/tar) because `npm audit --audit-level=high` gates the required security/npm-audit job. Remove all of these once the dagger SDK bumps them upstream.",
   "overrides": {
     "adm-zip": "^0.6.0",
     "@opentelemetry/core": "^2.8.0",
-    "@opentelemetry/propagator-jaeger": "^2.9.0"
+    "@opentelemetry/propagator-jaeger": "^2.9.0",
+    "cross-spawn": "^7.1.1",
+    "tar": "^8.0.2"
   },
   "devDependencies": {
     "typescript": "~7.0.2",
