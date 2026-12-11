@@ -24,7 +24,11 @@ validate_host() {
         return 1
     fi
     # grep -Fx: fixed-string, full-line match; strip comments/blanks first.
-    if ! grep -vE '^\s*(#|$)' "$allowlist" | grep -Fxq -- "$host"; then
+    # Feed the filtered allowlist through process substitution rather than a
+    # pipe: under `set -o pipefail` the exit status of the upstream grep is
+    # part of the pipeline, so a pipeline whose reader exits early is a race
+    # (shellcheck SC2337).
+    if ! grep -Fxq -- "$host" < <(grep -vE '^\s*(#|$)' "$allowlist"); then
         echo "Error: host '${host}' is not in allowlist ${allowlist}. See docs/dispatch-contract.md (#97)." >&2
         return 1
     fi
