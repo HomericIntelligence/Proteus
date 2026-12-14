@@ -35,7 +35,7 @@ check_issue_box() {
   if [ -z "$line" ]; then
     echo "FAIL: no checkbox line found for #${num}"; fail=1; return
   fi
-  if ! echo "$line" | grep -qE "^[0-9]+:- \[${want}\] #${num}\b"; then
+  if ! grep -qE "^[0-9]+:- \[${want}\] #${num}\b" <<<"$line"; then
     echo "FAIL: #${num} expected '[${want}]' but doc has: ${line#*:}"; fail=1
   fi
 }
@@ -50,7 +50,7 @@ check_group() {
   local label="$1" want="$2" line
   line=$(grep -nE "^- \[[ x]\] PR-${label} " "$PLAN" || true)
   [ -n "$line" ] || { echo "FAIL: no line for PR-${label}"; fail=1; return; }
-  echo "$line" | grep -qE "^[0-9]+:- \[${want}\] PR-${label} " \
+  grep -qE "^[0-9]+:- \[${want}\] PR-${label} " <<<"$line" \
     || { echo "FAIL: PR-${label} expected '[${want}]' got: ${line#*:}"; fail=1; }
 }
 
