@@ -30,13 +30,13 @@ export ALLOWED_HOSTS_FILE="$FIXTURE_ALLOW"
 
 # Case 1: explicit host argument (allowlisted) — exits 0, prints host in output.
 out=$("$REPO_ROOT/scripts/dispatch-apply.sh" multihost-a 2>&1)
-echo "$out" | grep -q "host=multihost-a" \
+grep -q "host=multihost-a" <<<"$out" \
   || { echo "FAIL case1: expected 'host=multihost-a' in output"; echo "$out"; exit 1; }
 
 # Case 2: HOST env var set, no argument (allowlisted) — exits 0, prints HOST in output.
 unset HOST
 out=$(env ALLOWED_HOSTS_FILE="$FIXTURE_ALLOW" HOST=multihost-b "$REPO_ROOT/scripts/dispatch-apply.sh" 2>&1)
-echo "$out" | grep -q "host=multihost-b" \
+grep -q "host=multihost-b" <<<"$out" \
   || { echo "FAIL case2: expected 'host=multihost-b' in output"; echo "$out"; exit 1; }
 
 # Case 3: NO host (neither arg nor env) — must FAIL CLOSED with nonzero exit (#84).
@@ -89,7 +89,7 @@ job_block="$(awk '
   grab && /^  [A-Za-z0-9_-]+:/ {exit}
   grab {print}
 ' "$wf")"
-echo "$job_block" | grep -q "tests/dispatch-apply.test.sh" \
+grep -q "tests/dispatch-apply.test.sh" <<<"$job_block" \
   || { echo "FAIL case7: dispatch-apply.test.sh must run inside the required integration-tests job"; exit 1; }
 # The redundant standalone job key must be gone (anchored 2-space indent).
 if grep -qE '^  dispatch-contract-test:' "$wf"; then
