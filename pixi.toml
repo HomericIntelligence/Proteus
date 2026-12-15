@@ -10,6 +10,7 @@ just = ">=1.13"
 python = ">=3.13,<3.14"
 jq = ">=1.7"
 pytest = ">=9.0"
+typing-extensions = ">=4.16.0"
 # skopeo is not available on conda-forge; install via system package manager:
 #   sudo apt install skopeo  (Debian/Ubuntu)
 #   brew install skopeo      (macOS)
