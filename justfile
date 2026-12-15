@@ -22,15 +22,15 @@ default:
 
 # Build an OCI image using Dagger (local only — does NOT push; use `just publish` to publish)
 build NAME:
-    dagger call build --context . --name {{NAME}} --tag {{IMAGE_TAG}} --registry {{REGISTRY}}
+    dagger -m dagger call build --context . --name {{NAME}} --tag {{IMAGE_TAG}} --registry {{REGISTRY}}
 
 # Build and publish an OCI image to REGISTRY/NAME:IMAGE_TAG-staging
 publish NAME:
-    dagger call build --context . --name {{NAME}} --tag {{IMAGE_TAG}} --registry {{REGISTRY}} --publish
+    dagger -m dagger call build --context . --name {{NAME}} --tag {{IMAGE_TAG}} --registry {{REGISTRY}} --publish
 
 # Run tests for a given repo using Dagger
 test NAME:
-    dagger call test --source . --command "just test {{NAME}}"
+    dagger -m dagger call test --source . --command "just test {{NAME}}"
 
 # Full pipeline driven by configs/pipelines/<NAME>.yaml
 # (build → test → promote staging→latest → dispatch, per the config's stages)
@@ -94,8 +94,16 @@ bootstrap:
 # ===========================
 
 # Run lint checks via Dagger
+#
+# The Dagger module lives in dagger/ (dagger/dagger.json), not at the repo root,
+# so the module reference must be passed explicitly. Without `-m dagger` the CLI
+# looks for dagger.json in the working directory and fails with
+# "no dagger.json found in directory . or any parents up to git root".
+# Requires the dagger CLI to be at least the engineVersion pinned in
+# dagger/dagger.json (v0.20.6); `just ci-lint` is the podman-based equivalent
+# that needs no local dagger engine.
 lint:
-    dagger call lint --source .
+    dagger -m dagger call lint --source .
 
 # Static check that issue #92's lintTsc invariants are still present
 lint-verify-92:
