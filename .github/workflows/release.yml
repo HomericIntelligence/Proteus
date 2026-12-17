@@ -60,66 +60,34 @@ jobs:
           fi
           echo "DRY-RUN OK: would release v${VERSION} with $(wc -l < release-notes.md) line(s) of notes. Nothing published."
 
-  publish:
-    name: Publish GitHub Release
+  # Packaging dry-run for Linux x86-64. It builds and smoke-tests the wheel
+  # and sdist without publishing, so packaging regressions fail before a tag.
+  package-linux-x86:
+    name: package-linux-x86
+    if: github.ref_type != 'tag' && github.event_name != 'merge_group'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-x86-release.yml
+    with:
+      tooling_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      config_path: .release/linux-x86.json
+      publish: false
+
+  # Tag-triggered release. The shared Proteus workflow validates the tag,
+  # rebuilds and smoke-tests every artifact from the tagged commit, creates a
+  # draft release, uploads checksummed assets, and finalizes only after a
+  # published readback succeeds.
+  release-linux-x86:
+    name: release-linux-x86
     if: github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
     permissions:
       contents: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Parse and validate tag format (strict semver only)
-        id: ver
-        run: |
-          set -euo pipefail
-          tag="${GITHUB_REF#refs/tags/}"
-          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Tag '$tag' is not strict semver vX.Y.Z. Pre-release and build suffixes are not supported."
-            exit 1
-          fi
-          version="${tag#v}"
-          echo "tag=${tag}"        >> "$GITHUB_OUTPUT"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Verify tag version matches manifests
-        run: |
-          set -euo pipefail
-          want="${{ steps.ver.outputs.version }}"
-          pixi_v=$(grep -E '^version[[:space:]]*=' pixi.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-          dagger_v=$(grep -E '"version"[[:space:]]*:' dagger/package.json | head -1 | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')
-          if [ "$pixi_v" != "$want" ] || [ "$dagger_v" != "$want" ]; then
-            echo "::error::Tag $want does not match manifests (pixi=$pixi_v, dagger=$dagger_v). Bump manifests before tagging."
-            exit 1
-          fi
-          echo "OK: tag $want matches both manifests"
-
-      - name: Verify CHANGELOG has matching section
-        run: bash tests/version-consistency.test.sh
-
-      - name: Extract release notes from CHANGELOG.md
-        id: notes
-        run: |
-          set -euo pipefail
-          version="${{ steps.ver.outputs.version }}"
-          awk -v v="$version" '
-            $0 ~ "^## \\[" v "\\] - " { capture=1; next }
-            capture && /^## \[/ { exit }
-            capture && /^\[[^]]*\]: / { exit }
-            capture { print }
-          ' CHANGELOG.md > release-notes.md
-          if [ ! -s release-notes.md ]; then
-            echo "::error::No CHANGELOG section found for version ${version}"
-            exit 1
-          fi
-          echo "Extracted $(wc -l < release-notes.md) line(s) of release notes"
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "${{ steps.ver.outputs.tag }}" \
-            --title "Proteus ${{ steps.ver.outputs.tag }}" \
-            --notes-file release-notes.md \
-            --verify-tag
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/linux-x86-release.yml
+    with:
+      tooling_ref: ${{ github.sha }}
+      config_path: .release/linux-x86.json
+      publish: true
+      tag: ${{ github.ref_name }}

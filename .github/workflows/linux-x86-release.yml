@@ -1,0 +1,567 @@
+name: Linux x86-64 Release (reusable)
+
+# Reusable, tag-driven release pipeline owned by Proteus.  Callers pin the
+# workflow and `tooling_ref` to the same full commit SHA in Proteus.
+on:
+  workflow_call:
+    inputs:
+      tooling_ref:
+        description: Full 40-character Proteus commit SHA containing scripts/release
+        required: true
+        type: string
+      config_path:
+        description: Repository-relative path to the release configuration
+        required: false
+        default: .release/linux-x86.json
+        type: string
+      publish:
+        description: Publish a tag-triggered release (false runs a build/smoke dry-run)
+        required: false
+        default: false
+        type: boolean
+      tag:
+        description: Release tag; required when publish is true
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      matrix: ${{ steps.meta.outputs.matrix }}
+      has_pypi: ${{ steps.meta.outputs.has_pypi }}
+      notes_mode: ${{ steps.meta.outputs.notes_mode }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tooling ref is a pinned commit
+        env:
+          TOOLING_REF: ${{ inputs.tooling_ref }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TOOLING_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::tooling_ref must be a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+
+      - name: Checkout release tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: HomericIntelligence/Proteus
+          ref: ${{ inputs.tooling_ref }}
+          path: .release-tooling
+          sparse-checkout: scripts/release
+          persist-credentials: false
+
+      - name: Prepare release tooling
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-tooling"
+          cp -R .release-tooling/scripts/release/. "$RUNNER_TEMP/release-tooling/"
+          rm -rf .release-tooling
+          chmod +x "$RUNNER_TEMP/release-tooling/"*.py
+
+      - name: Validate release configuration
+        env:
+          CONFIG_PATH: ${{ inputs.config_path }}
+        run: python3 "$RUNNER_TEMP/release-tooling/release_config.py" validate --config "$CONFIG_PATH"
+
+      - name: Run release preflight
+        env:
+          CONFIG_PATH: ${{ inputs.config_path }}
+          MODE: ${{ inputs.publish && 'release' || 'dry-run' }}
+          TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/release-tooling/release_config.py" preflight \
+            --config "$CONFIG_PATH" \
+            --mode "$MODE" \
+            --tag "$TAG" \
+            --ref-type "$REF_TYPE" \
+            --ref "$REF" \
+            --out-dir "$RUNNER_TEMP/preflight"
+
+      - name: Verify release tag is reachable from main
+        env:
+          MODE: ${{ inputs.publish && 'release' || 'dry-run' }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = "release" ]; then
+            require_ancestor=$(jq -r '.require_main_ancestor' "$RUNNER_TEMP/preflight/preflight.json")
+            if [ "$require_ancestor" = "true" ]; then
+              git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+              if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+                echo "::error::release tag commit is not an ancestor of origin/main"
+                exit 1
+              fi
+              echo "OK: release tag commit is reachable from origin/main"
+            fi
+          fi
+
+      - name: Export preflight metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          preflight="$RUNNER_TEMP/preflight/preflight.json"
+          {
+            echo "version=$(jq -r '.version' "$preflight")"
+            echo "tag=$(jq -r '.tag' "$preflight")"
+            echo "has_pypi=$(jq -r '.has_pypi' "$preflight")"
+            echo "notes_mode=$(jq -r '.notes_mode' "$preflight")"
+            echo "matrix=$(jq -c '.matrix' "$preflight")"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.name }})
+    needs: preflight
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    env:
+      CONFIG_PATH: ${{ inputs.config_path }}
+      RELEASE_IMAGE: local-release-${{ matrix.name }}:ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout release tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: HomericIntelligence/Proteus
+          ref: ${{ inputs.tooling_ref }}
+          path: .release-tooling
+          sparse-checkout: scripts/release
+          persist-credentials: false
+
+      - name: Prepare release tooling
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-tooling"
+          cp -R .release-tooling/scripts/release/. "$RUNNER_TEMP/release-tooling/"
+          rm -rf .release-tooling
+          chmod +x "$RUNNER_TEMP/release-tooling/"*.py
+
+      - name: Set up Python ${{ matrix.python_version }}
+        if: matrix.python_version != ''
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: ${{ matrix.python_version }}
+
+      - name: Set up Node.js ${{ matrix.node_version }}
+        if: matrix.node_version != ''
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+        with:
+          node-version: ${{ matrix.node_version }}
+
+      - name: Set up uv
+        if: matrix.tools_uv == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+
+      - name: Set up Pixi
+        if: matrix.tools_pixi == 'true'
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e  # v0.11.3
+        with:
+          run-install: false
+
+      - name: Set up just
+        if: matrix.tools_just == 'true'
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
+
+      - name: Set up Docker Buildx
+        if: matrix.profile == 'oci'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Component setup
+        if: matrix.setup != ''
+        env:
+          SETUP_COMMAND: ${{ matrix.setup }}
+        run: bash -c "$SETUP_COMMAND"
+
+      - name: Build component artifacts
+        if: matrix.profile != 'oci'
+        env:
+          BUILD_COMMAND: ${{ matrix.build }}
+        run: bash -c "$BUILD_COMMAND"
+
+      - name: Smoke-test component artifacts
+        if: matrix.profile != 'oci'
+        env:
+          SMOKE_COMMAND: ${{ matrix.smoke }}
+        run: bash -c "$SMOKE_COMMAND"
+
+      - name: Stage component artifacts
+        if: matrix.profile != 'oci'
+        env:
+          ARTIFACTS: ${{ matrix.artifacts }}
+        run: |
+          set -euo pipefail
+          rm -rf staging
+          python3 "$RUNNER_TEMP/release-tooling/release_assets.py" stage \
+            --artifacts "$ARTIFACTS" --out staging
+
+      - name: Build OCI image for linux/amd64
+        if: matrix.profile == 'oci'
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          CONTEXT: ${{ matrix.context }}
+          OCI_IMAGE: ${{ matrix.oci_image }}
+          BUILD_ARGS: ${{ matrix.build_args }}
+          MOVING_TAGS: ${{ matrix.moving_tags }}
+        run: |
+          set -euo pipefail
+          rm -rf staging
+          mkdir -p staging
+          args=(--platform linux/amd64 --load -t "$RELEASE_IMAGE" -f "$DOCKERFILE")
+          while IFS= read -r arg; do
+            if [ -n "$arg" ]; then
+              args+=(--build-arg "$arg")
+            fi
+          done <<< "$BUILD_ARGS"
+          docker buildx build "${args[@]}" "$CONTEXT"
+          python3 - <<'PY'
+          import json, os
+          moving = [tag for tag in os.environ.get("MOVING_TAGS", "").splitlines() if tag]
+          with open("staging/oci-meta.json", "w", encoding="utf-8") as handle:
+              json.dump({"image": os.environ["OCI_IMAGE"], "moving_tags": moving}, handle, indent=2)
+              handle.write("\n")
+          PY
+
+      - name: Smoke-test OCI image
+        if: matrix.profile == 'oci'
+        env:
+          SMOKE_COMMAND: ${{ matrix.smoke }}
+        run: bash -c "$SMOKE_COMMAND"
+
+      - name: Save OCI image archive
+        if: matrix.profile == 'oci'
+        run: docker save "$RELEASE_IMAGE" -o staging/oci-image.tar
+
+      - name: Install Syft
+        if: matrix.sbom == 'true'
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+
+      - name: Generate SBOM
+        if: matrix.sbom == 'true'
+        env:
+          SYFT_CMD: ${{ steps.syft.outputs.cmd }}
+          SBOM_PATH: ${{ matrix.sbom_path }}
+        run: |
+          set -euo pipefail
+          out="staging/sbom-${{ matrix.name }}.spdx.json"
+          if [ "${{ matrix.profile }}" = "oci" ]; then
+            "$SYFT_CMD" "docker-archive:staging/oci-image.tar" -o "spdx-json=$out"
+          else
+            "$SYFT_CMD" "dir:$SBOM_PATH" -o "spdx-json=$out"
+          fi
+          test -s "$out"
+
+      - name: Upload component build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: linux-x86-build-${{ matrix.name }}
+          path: staging/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Stage PyPI distributions
+        if: matrix.publish_pypi == 'true'
+        run: |
+          set -euo pipefail
+          rm -rf pypi-staging
+          mkdir -p pypi-staging
+          found=0
+          for pattern in "staging/*.whl" "staging/*.tar.gz"; do
+            for path in $pattern; do
+              if [ -f "$path" ]; then
+                cp "$path" "pypi-staging/"
+                found=1
+              fi
+            done
+          done
+          if [ "$found" -ne 1 ]; then
+            echo "::error::component ${{ matrix.name }} is configured for PyPI but produced no wheel or sdist"
+            exit 1
+          fi
+          ls -l pypi-staging/
+
+      - name: Upload PyPI distributions
+        if: matrix.publish_pypi == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: linux-x86-pypi-${{ matrix.name }}
+          path: pypi-staging/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish-release:
+    name: publish-release
+    needs: [preflight, build]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+      VERSION: ${{ needs.preflight.outputs.version }}
+      CONFIG_PATH: ${{ inputs.config_path }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout release tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: HomericIntelligence/Proteus
+          ref: ${{ inputs.tooling_ref }}
+          path: .release-tooling
+          sparse-checkout: scripts/release
+          persist-credentials: false
+
+      - name: Prepare release tooling
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-tooling"
+          cp -R .release-tooling/scripts/release/. "$RUNNER_TEMP/release-tooling/"
+          rm -rf .release-tooling
+          chmod +x "$RUNNER_TEMP/release-tooling/"*.py
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: linux-x86-build-*
+          path: downloads
+          merge-multiple: false
+
+      - name: Collect release assets
+        run: |
+          set -euo pipefail
+          rm -rf dist work
+          mkdir -p dist work
+          python3 "$RUNNER_TEMP/release-tooling/release_assets.py" collect \
+            --downloads downloads --dist dist --work work
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Publish OCI images to GHCR
+        run: |
+          set -euo pipefail
+          : > work/images.jsonl
+          if [ "$(jq 'length' work/oci-plan.json)" -gt 0 ]; then
+            echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          fi
+          jq -c '.[]' work/oci-plan.json | while IFS= read -r entry; do
+            component=$(jq -r '.component' <<< "$entry")
+            image=$(jq -r '.image' <<< "$entry")
+            tar=$(jq -r '.tar' <<< "$entry")
+            docker load -i "$tar"
+            docker tag "local-release-${component}:ci" "${image}:${TAG}"
+            docker push "${image}:${TAG}"
+            tags="${TAG}"
+            while IFS= read -r moving; do
+              if [ -n "$moving" ]; then
+                docker tag "local-release-${component}:ci" "${image}:${moving}"
+                docker push "${image}:${moving}"
+                tags="${tags},${moving}"
+              fi
+            done < <(jq -r '.moving_tags[]?' <<< "$entry")
+            digest=$(docker buildx imagetools inspect "${image}:${TAG}" --format '{{.Manifest.Digest}}')
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::unexpected registry digest for ${image}:${TAG}: $digest"
+              exit 1
+            fi
+            python3 "$RUNNER_TEMP/release-tooling/release_assets.py" record-image \
+              --file work/images.jsonl --component "$component" --image "$image" \
+              --digest "$digest" --tags "$tags"
+          done
+
+      - name: Generate release manifest and checksums
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/release-tooling/release_assets.py" manifest \
+            --dist dist --repository "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --commit "$GITHUB_SHA" --images work/images.jsonl
+          ls -la dist
+
+      - name: Prepare release notes
+        id: notes
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/release-tooling/release_config.py" notes \
+            --config "$CONFIG_PATH" --version "$VERSION" --out release-notes.md
+          if [ -s release-notes.md ]; then
+            echo "notes_file=release-notes.md" >> "$GITHUB_OUTPUT"
+          else
+            echo "notes_file=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create draft GitHub Release
+        run: |
+          set -euo pipefail
+          existing=$(gh release view "$TAG" --json isDraft,url 2>/dev/null || true)
+          if [ -n "$existing" ]; then
+            if [ "$(jq -r '.isDraft' <<< "$existing")" != "true" ]; then
+              echo "::error::release $TAG is already published; refusing to overwrite an immutable release"
+              exit 1
+            fi
+            gh release delete "$TAG" --yes
+            echo "Removed pre-existing draft release for $TAG before rebuilding its assets"
+          fi
+          title="$(basename "$GITHUB_REPOSITORY") $TAG"
+          if [ -n "${{ steps.notes.outputs.notes_file }}" ]; then
+            gh release create "$TAG" --draft --verify-tag --title "$title" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --draft --verify-tag --title "$title" --generate-notes
+          fi
+
+      - name: Upload assets to draft release
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/* --clobber
+
+      - name: Verify draft release contains every expected asset
+        run: |
+          set -euo pipefail
+          state=$(gh release view "$TAG" --json isDraft,assets)
+          if [ "$(jq -r '.isDraft' <<< "$state")" != "true" ]; then
+            echo "::error::release $TAG is not a draft before finalization"
+            exit 1
+          fi
+          jq -r '.assets[].name' <<< "$state" > work/remote-assets.txt
+          python3 "$RUNNER_TEMP/release-tooling/release_assets.py" check-remote \
+            --expected-dir dist --actual-file work/remote-assets.txt
+
+  publish-pypi:
+    name: publish-pypi
+    needs: [preflight, build, publish-release]
+    if: inputs.publish && needs.preflight.outputs.has_pypi == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+      attestations: write
+    steps:
+      - name: Download PyPI distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: linux-x86-pypi-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify PyPI distributions exist
+        run: |
+          set -euo pipefail
+          ls -la dist
+          compgen -G "dist/*.whl" > /dev/null || compgen -G "dist/*.tar.gz" > /dev/null
+
+      - name: Publish distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          packages-dir: dist/
+
+  finalize-release:
+    name: finalize-release
+    needs: [preflight, publish-release, publish-pypi]
+    if: >-
+      always() && inputs.publish &&
+      needs.publish-release.result == 'success' &&
+      (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout release tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: HomericIntelligence/Proteus
+          ref: ${{ inputs.tooling_ref }}
+          path: .release-tooling
+          sparse-checkout: scripts/release
+          persist-credentials: false
+
+      - name: Prepare release tooling
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-tooling"
+          cp -R .release-tooling/scripts/release/. "$RUNNER_TEMP/release-tooling/"
+          rm -rf .release-tooling
+          chmod +x "$RUNNER_TEMP/release-tooling/"*.py
+
+      - name: Publish draft GitHub Release
+        run: |
+          set -euo pipefail
+          is_draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" = "true" ]; then
+            gh release edit "$TAG" --draft=false --verify-tag
+          elif [ "$is_draft" != "false" ]; then
+            echo "::error::unexpected release draft state for $TAG: $is_draft"
+            exit 1
+          fi
+
+      - name: Read back published release metadata
+        run: |
+          set -euo pipefail
+          rm -rf verify
+          mkdir -p verify
+          gh release view "$TAG" --json isDraft,isPrerelease,url,publishedAt,assets,tagName > verify/readback.json
+          if [ "$(jq -r '.isDraft' verify/readback.json)" != "false" ]; then
+            echo "::error::release $TAG is still a draft after publication"
+            exit 1
+          fi
+          if [ "$(jq -r '.tagName' verify/readback.json)" != "$TAG" ]; then
+            echo "::error::read-back tag mismatch"
+            exit 1
+          fi
+          jq -r '.assets[].name' verify/readback.json > verify/remote-assets.txt
+          gh release download "$TAG" --dir verify/assets --clobber
+          python3 "$RUNNER_TEMP/release-tooling/release_assets.py" check-remote \
+            --expected-dir verify/assets --actual-file verify/remote-assets.txt
+          python3 "$RUNNER_TEMP/release-tooling/release_assets.py" verify-checksums \
+            --dir verify/assets --checksums verify/assets/SHA256SUMS
+          echo "Published release: $(jq -r '.url' verify/readback.json)"
+          jq '{tagName, isDraft, isPrerelease, url, publishedAt, assets: [.assets[].name]}' verify/readback.json
