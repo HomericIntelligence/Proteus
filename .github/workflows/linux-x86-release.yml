@@ -95,12 +95,25 @@ jobs:
             --ref "$REF" \
             --out-dir "$RUNNER_TEMP/preflight"
 
-      - name: Verify release tag is reachable from main
+      - name: Verify release tag identifies the checked-out commit and is reachable from main
         env:
           MODE: ${{ inputs.publish && 'release' || 'dry-run' }}
+          TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           if [ "$MODE" = "release" ]; then
+            if [ "$REF_TYPE" = "tag" ] && [ "$REF" != "refs/tags/$TAG" ]; then
+              echo "::error::tag ref $REF does not match release tag $TAG"
+              exit 1
+            fi
+            tag_commit=$(git rev-parse "refs/tags/${TAG}^{commit}")
+            head_commit=$(git rev-parse HEAD)
+            if [ "$tag_commit" != "$head_commit" ]; then
+              echo "::error::release tag $TAG points to $tag_commit, but the checked-out commit is $head_commit"
+              exit 1
+            fi
             require_ancestor=$(jq -r '.require_main_ancestor' "$RUNNER_TEMP/preflight/preflight.json")
             if [ "$require_ancestor" = "true" ]; then
               git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
@@ -110,6 +123,7 @@ jobs:
               fi
               echo "OK: release tag commit is reachable from origin/main"
             fi
+            echo "OK: release tag $TAG points to checked-out commit $head_commit"
           fi
 
       - name: Export preflight metadata

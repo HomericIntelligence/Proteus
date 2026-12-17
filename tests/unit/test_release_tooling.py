@@ -140,6 +140,56 @@ def test_preflight_release_requires_matching_tag(example_repo: Path) -> None:
     assert "does not match manifest version" in bad.stderr
 
 
+def test_preflight_release_allows_workflow_call_from_main_for_existing_tag(example_repo: Path) -> None:
+    """Release-please creates a GITHUB_TOKEN tag; the caller invokes the workflow
+    from main via workflow_call. The workflow separately verifies that the tag
+    points at the checked-out commit and is reachable from main."""
+    out_dir = example_repo / "preflight-call"
+    proc = run_script(
+        CONFIG_SCRIPT,
+        "preflight",
+        "--config",
+        ".release/linux-x86.json",
+        "--mode",
+        "release",
+        "--tag",
+        "v1.2.3",
+        "--ref-type",
+        "branch",
+        "--ref",
+        "refs/heads/main",
+        "--out-dir",
+        str(out_dir),
+        cwd=example_repo,
+    )
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads((out_dir / "preflight.json").read_text(encoding="utf-8"))
+    assert data["mode"] == "release"
+    assert data["tag"] == "v1.2.3"
+
+
+def test_preflight_release_rejects_mismatched_tag_ref(example_repo: Path) -> None:
+    proc = run_script(
+        CONFIG_SCRIPT,
+        "preflight",
+        "--config",
+        ".release/linux-x86.json",
+        "--mode",
+        "release",
+        "--tag",
+        "v1.2.3",
+        "--ref-type",
+        "tag",
+        "--ref",
+        "refs/tags/v9.9.9",
+        "--out-dir",
+        str(example_repo / "preflight-bad-ref"),
+        cwd=example_repo,
+    )
+    assert proc.returncode != 0
+    assert "pushed tag ref" in proc.stderr
+
+
 def test_preflight_rejects_version_mismatch_between_sources(example_repo: Path) -> None:
     (example_repo / "package.json").write_text('{"version": "9.9.9"}\n', encoding="utf-8")
     write_config(
