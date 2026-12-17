@@ -24,6 +24,11 @@ on:
         required: false
         default: ""
         type: string
+      existing_release:
+        description: Adopt an existing release created by release-please instead of creating a draft
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -347,6 +352,7 @@ jobs:
       TAG: ${{ needs.preflight.outputs.tag }}
       VERSION: ${{ needs.preflight.outputs.version }}
       CONFIG_PATH: ${{ inputs.config_path }}
+      EXISTING_RELEASE: ${{ inputs.existing_release }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -441,35 +447,46 @@ jobs:
             echo "notes_file=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Create draft GitHub Release
+      - name: Create or select the GitHub Release
         run: |
           set -euo pipefail
-          existing=$(gh release view "$TAG" --json isDraft,url 2>/dev/null || true)
-          if [ -n "$existing" ]; then
-            if [ "$(jq -r '.isDraft' <<< "$existing")" != "true" ]; then
-              echo "::error::release $TAG is already published; refusing to overwrite an immutable release"
+          if [ "$EXISTING_RELEASE" = "true" ]; then
+            if ! existing=$(gh release view "$TAG" --json isDraft,url 2>/dev/null); then
+              echo "::error::existing_release=true but no release exists for $TAG"
               exit 1
             fi
-            gh release delete "$TAG" --yes
-            echo "Removed pre-existing draft release for $TAG before rebuilding its assets"
-          fi
-          title="$(basename "$GITHUB_REPOSITORY") $TAG"
-          if [ -n "${{ steps.notes.outputs.notes_file }}" ]; then
-            gh release create "$TAG" --draft --verify-tag --title "$title" --notes-file release-notes.md
+            echo "Adopting existing release for $TAG: $(jq -r '.url' <<< "$existing")"
           else
-            gh release create "$TAG" --draft --verify-tag --title "$title" --generate-notes
+            existing=$(gh release view "$TAG" --json isDraft,url 2>/dev/null || true)
+            if [ -n "$existing" ]; then
+              if [ "$(jq -r '.isDraft' <<< "$existing")" != "true" ]; then
+                echo "::error::release $TAG is already published; refusing to overwrite an immutable release"
+                exit 1
+              fi
+              gh release delete "$TAG" --yes
+              echo "Removed pre-existing draft release for $TAG before rebuilding its assets"
+            fi
+            title="$(basename "$GITHUB_REPOSITORY") $TAG"
+            if [ -n "${{ steps.notes.outputs.notes_file }}" ]; then
+              gh release create "$TAG" --draft --verify-tag --title "$title" --notes-file release-notes.md
+            else
+              gh release create "$TAG" --draft --verify-tag --title "$title" --generate-notes
+            fi
           fi
 
-      - name: Upload assets to draft release
+      - name: Upload assets to release
         run: |
           set -euo pipefail
           gh release upload "$TAG" dist/* --clobber
 
-      - name: Verify draft release contains every expected asset
+      - name: Verify release contains every expected asset
         run: |
           set -euo pipefail
           state=$(gh release view "$TAG" --json isDraft,assets)
-          if [ "$(jq -r '.isDraft' <<< "$state")" != "true" ]; then
+          is_draft=$(jq -r '.isDraft' <<< "$state")
+          if [ "$EXISTING_RELEASE" = "true" ]; then
+            echo "Existing release state before finalization: isDraft=$is_draft"
+          elif [ "$is_draft" != "true" ]; then
             echo "::error::release $TAG is not a draft before finalization"
             exit 1
           fi
