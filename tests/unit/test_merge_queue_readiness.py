@@ -302,8 +302,16 @@ def test_required_checks_gate_fails_closed_for_real_needs_results(
 def test_release_workflow_preserves_dry_run_and_publish_guards() -> None:
     jobs = _load_workflow(".github/workflows/release.yml")["jobs"]
     assert isinstance(jobs, dict)
+    # Canonical release gate remains the non-tag dry-run.
     assert jobs["release"]["if"] == "github.ref_type != 'tag'"
-    assert jobs["publish"]["if"] == "github.ref_type == 'tag'"
+    # Packaging dry-run runs on PR/main (not merge_group) and never publishes.
+    assert jobs["package-linux-x86"]["if"] == "github.ref_type != 'tag' && github.event_name != 'merge_group'"
+    assert str(jobs["package-linux-x86"]["with"]["publish"]).lower() == "false"
+    assert jobs["package-linux-x86"]["uses"] == "./.github/workflows/linux-x86-release.yml"
+    # Only a tag can enter the publishing path.
+    assert jobs["release-linux-x86"]["if"] == "github.ref_type == 'tag'"
+    assert str(jobs["release-linux-x86"]["with"]["publish"]).lower() == "true"
+    assert jobs["release-linux-x86"]["uses"] == "./.github/workflows/linux-x86-release.yml"
 
 
 def test_staged_merge_queue_rule_matches_approved_policy() -> None:

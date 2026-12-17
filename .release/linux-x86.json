@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "repository": "HomericIntelligence/Proteus",
+  "description": "Proteus CI/CD pipeline runner Python package for Linux x86-64",
+  "version": {
+    "tag_pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+    "sources": [
+      {
+        "type": "toml",
+        "path": "pixi.toml",
+        "key": "project.version"
+      },
+      {
+        "type": "json",
+        "path": "dagger/package.json",
+        "key": "version"
+      },
+      {
+        "type": "toml",
+        "path": "pyproject.toml",
+        "key": "project.version"
+      }
+    ]
+  },
+  "notes": {
+    "mode": "changelog",
+    "path": "CHANGELOG.md"
+  },
+  "components": [
+    {
+      "name": "python-package",
+      "profile": "python",
+      "runner": "ubuntu-24.04",
+      "timeout_minutes": 20,
+      "python_version": "3.13",
+      "setup": "python3 -m pip install --disable-pip-version-check build",
+      "build": "python3 -m build --sdist --wheel --outdir dist",
+      "smoke": "python3 -m venv /tmp/proteus-release-smoke && /tmp/proteus-release-smoke/bin/python -m pip install --disable-pip-version-check dist/*.whl && /tmp/proteus-release-smoke/bin/proteus --help >/dev/null && /tmp/proteus-release-smoke/bin/proteus validate --help >/dev/null",
+      "artifacts": [
+        "dist/*.whl",
+        "dist/*.tar.gz"
+      ],
+      "sbom": true,
+      "sbom_path": ".",
+      "publish": [
+        "github"
+      ]
+    }
+  ]
+}
