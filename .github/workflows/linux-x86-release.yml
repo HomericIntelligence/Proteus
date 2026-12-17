@@ -157,6 +157,8 @@ jobs:
       contents: read
     env:
       CONFIG_PATH: ${{ inputs.config_path }}
+      RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+      RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
       RELEASE_IMAGE: local-release-${{ matrix.name }}:ci
     steps:
       - name: Checkout repository
