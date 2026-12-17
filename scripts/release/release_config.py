@@ -414,8 +414,10 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     mode = args.mode
     _require(mode in {"dry-run", "release"}, "--mode must be dry-run or release")
     if mode == "release":
-        _require(args.ref_type == "tag", f"release mode requires a tag ref, got ref_type={args.ref_type!r}")
-        _require(args.tag and args.ref == f"refs/tags/{args.tag}", "release mode requires tag to equal the pushed tag ref")
+        _require(bool(args.tag), "release mode requires a non-empty tag")
+        if args.ref_type == "tag":
+            _require(args.ref == f"refs/tags/{args.tag}",
+                     "release mode requires tag to equal the pushed tag ref")
     version = resolve_version(config, tag=args.tag, mode=mode)
     if config["notes"]["mode"] == "changelog":
         extract_notes(config, version)
