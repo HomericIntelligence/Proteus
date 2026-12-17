@@ -65,8 +65,15 @@ jobs:
   package-linux-x86:
     name: package-linux-x86
     if: github.ref_type != 'tag' && github.event_name != 'merge_group'
+    # Reusable workflow validation requires the caller to allow every permission
+    # a possible called job declares. Running jobs still downgrade themselves:
+    # preflight/build have contents: read, and publish jobs are skipped because
+    # publish is false, so this dry-run never receives registry/release writes.
     permissions:
-      contents: read
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/linux-x86-release.yml
     with:
       tooling_ref: ${{ github.event.pull_request.head.sha || github.sha }}
