@@ -190,6 +190,47 @@ def test_preflight_release_rejects_mismatched_tag_ref(example_repo: Path) -> Non
     assert "pushed tag ref" in proc.stderr
 
 
+def test_command_version_source_resolves_dynamic_version(example_repo: Path) -> None:
+    write_config(
+        example_repo,
+        version={
+            "tag_pattern": r"^v[0-9]+\.[0-9]+\.[0-9]+$",
+            "sources": [
+                {"type": "command_version", "command": "printf 'v2.3.4\\n'"},
+            ],
+        },
+        notes={"mode": "auto"},
+    )
+    out_dir = example_repo / "preflight-dynamic"
+    proc = run_script(
+        CONFIG_SCRIPT, "preflight", "--config", ".release/linux-x86.json",
+        "--mode", "dry-run", "--out-dir", str(out_dir), cwd=example_repo,
+    )
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads((out_dir / "preflight.json").read_text(encoding="utf-8"))
+    assert data["version"] == "2.3.4"
+
+
+def test_command_version_source_matches_release_tag(example_repo: Path) -> None:
+    write_config(
+        example_repo,
+        version={
+            "tag_pattern": r"^v[0-9]+\.[0-9]+\.[0-9]+$",
+            "sources": [
+                {"type": "command_version", "command": "printf 'v2.3.4\\n'"},
+            ],
+        },
+        notes={"mode": "auto"},
+    )
+    proc = run_script(
+        CONFIG_SCRIPT, "preflight", "--config", ".release/linux-x86.json",
+        "--mode", "release", "--tag", "v2.3.4",
+        "--ref-type", "branch", "--ref", "refs/heads/main",
+        "--out-dir", str(example_repo / "preflight-dynamic-release"), cwd=example_repo,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 def test_preflight_rejects_version_mismatch_between_sources(example_repo: Path) -> None:
     (example_repo / "package.json").write_text('{"version": "9.9.9"}\n', encoding="utf-8")
     write_config(

@@ -105,7 +105,8 @@ def _normalise_version(raw: Any) -> dict[str, Any]:
         path = f"version.sources[{i}]"
         _require(isinstance(source, dict), f"{path} must be an object")
         kind = source.get("type")
-        _require(kind in {"toml", "json", "regex", "command"}, f"{path}.type must be toml, json, regex, or command")
+        _require(kind in {"toml", "json", "regex", "command", "command_version"},
+                 f"{path}.type must be toml, json, regex, command, or command_version")
         if kind in {"toml", "json"}:
             _check_unknown_keys(source, {"type", "path", "key"}, path)
             _require_str(source.get("path"), f"{path}.path")
@@ -124,8 +125,11 @@ def _normalise_version(raw: Any) -> dict[str, Any]:
         else:
             _check_unknown_keys(source, {"type", "command"}, path)
             _require_str(source.get("command"), f"{path}.command")
+            if kind == "command_version":
+                has_static_source = True
         sources.append(source)
-    _require(has_static_source, "version.sources must include at least one toml, json, or regex source")
+    _require(has_static_source,
+             "version.sources must include at least one toml, json, regex, or command_version source")
     require_ancestor = raw.get("require_main_ancestor", True)
     _require(isinstance(require_ancestor, bool), "version.require_main_ancestor must be a boolean")
     return {
@@ -328,6 +332,30 @@ def _read_static_source(source: dict[str, Any]) -> tuple[str, str]:
     return value, f"{path} [{source['pattern']}]"
 
 
+def _run_command_version(source: dict[str, Any], tag: str, mode: str) -> str:
+    env = os.environ.copy()
+    env.update({"RELEASE_TAG": tag, "RELEASE_MODE": mode})
+    proc = subprocess.run(
+        ["bash", "-c", f"set -euo pipefail\n{source['command']}"],
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+        raise ConfigError(
+            f"version command failed with exit code {proc.returncode}: {source['command']}"
+        )
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    _require(bool(lines), f"version command produced no output: {source['command']}")
+    value = lines[-1]
+    if value.startswith("v"):
+        value = value[1:]
+    _require(bool(value), f"version command produced an empty version: {source['command']}")
+    return value
+
+
 def _run_command_source(source: dict[str, Any], version: str, tag: str, mode: str) -> None:
     env = os.environ.copy()
     env.update({"RELEASE_VERSION": version, "RELEASE_TAG": tag, "RELEASE_MODE": mode})
@@ -351,7 +379,11 @@ def resolve_version(config: dict[str, Any], *, tag: str, mode: str) -> str:
     for source in sources:
         if source["type"] == "command":
             continue
-        found, label = _read_static_source(source)
+        if source["type"] == "command_version":
+            found = _run_command_version(source, tag or "", mode)
+            label = f"version command {source['command']!r}"
+        else:
+            found, label = _read_static_source(source)
         if version is None:
             version = found
         elif found != version:

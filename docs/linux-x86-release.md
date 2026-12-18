@@ -12,7 +12,9 @@ artifacts in `.release/linux-x86.json`.
   tag ref and the tag commit must be reachable from `origin/main`.
 - The repository release config declares every shipped component, its
   authoritative version sources, build command, smoke command, artifact globs,
-  and whether it publishes to GitHub, PyPI, or both.
+  and whether it publishes to GitHub, PyPI, or both. Version sources support
+  TOML/JSON keys, single-capture regexes, `command_version` (for dynamic version
+  tools such as VCS-derived versions), and post-resolution `command` checks.
 - Build jobs run with `contents: read` and no registry credentials. Only the
   `publish-release` job (protected by the `release` environment) receives
   `contents: write` and `packages: write`.
