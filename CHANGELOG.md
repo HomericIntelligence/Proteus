@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
+### Fixed
+- Download shared release build artifacts into per-artifact directories so release publication finds every component artifact.
+
 ## [0.1.0] - 2026-06-03
 
 Initial versioned release of the Proteus CI/CD pipeline-automation hub
@@ -37,5 +42,6 @@ Myrmidons) may pin to git tag `v0.1.0`.
 - Branch protection enforces signed commits, SHA-pinned GitHub Actions (#87),
   and a Trivy filesystem scan gate.
 
-[Unreleased]: https://github.com/HomericIntelligence/Proteus/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/HomericIntelligence/Proteus/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/HomericIntelligence/Proteus/releases/tag/v0.1.1
 [0.1.0]: https://github.com/HomericIntelligence/Proteus/releases/tag/v0.1.0
