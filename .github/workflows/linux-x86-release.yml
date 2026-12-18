@@ -29,6 +29,16 @@ on:
         required: false
         default: false
         type: boolean
+    outputs:
+      version:
+        description: Resolved release version
+        value: ${{ jobs.preflight.outputs.version }}
+      tag:
+        description: Resolved release tag
+        value: ${{ jobs.preflight.outputs.tag }}
+      has_pypi:
+        description: Whether the caller must run its PyPI trusted-publishing job
+        value: ${{ jobs.preflight.outputs.has_pypi }}
 
 permissions:
   contents: read
@@ -496,43 +506,12 @@ jobs:
           python3 "$RUNNER_TEMP/release-tooling/release_assets.py" check-remote \
             --expected-dir dist --actual-file work/remote-assets.txt
 
-  publish-pypi:
-    name: publish-pypi
-    needs: [preflight, build, publish-release]
-    if: inputs.publish && needs.preflight.outputs.has_pypi == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: pypi
-    permissions:
-      id-token: write
-      contents: read
-      attestations: write
-    steps:
-      - name: Download PyPI distributions
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          pattern: linux-x86-pypi-*
-          path: dist
-          merge-multiple: true
-
-      - name: Verify PyPI distributions exist
-        run: |
-          set -euo pipefail
-          ls -la dist
-          compgen -G "dist/*.whl" > /dev/null || compgen -G "dist/*.tar.gz" > /dev/null
-
-      - name: Publish distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
-        with:
-          packages-dir: dist/
-
   finalize-release:
     name: finalize-release
-    needs: [preflight, publish-release, publish-pypi]
+    needs: [preflight, publish-release]
     if: >-
       always() && inputs.publish &&
-      needs.publish-release.result == 'success' &&
-      (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped')
+      needs.publish-release.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release

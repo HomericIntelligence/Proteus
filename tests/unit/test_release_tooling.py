@@ -304,6 +304,20 @@ def test_collect_manifest_and_verify_round_trip(example_repo: Path) -> None:
     assert "checksum mismatch" in bad.stderr
 
 
+def test_reusable_workflow_does_not_publish_pypi_from_reusable_job() -> None:
+    """PyPI Trusted Publishing rejects reusable workflows as the publisher.
+
+    The shared workflow must export has_pypi and leave the pypa publish action
+    to a caller-repository job that runs in the caller's own workflow file.
+    """
+    workflow = REPO_ROOT / ".github" / "workflows" / "linux-x86-release.yml"
+    text = workflow.read_text(encoding="utf-8")
+    assert "pypa/gh-action-pypi-publish" not in text
+    assert "outputs:" in text
+    assert "has_pypi:" in text
+    assert "jobs.preflight.outputs.has_pypi" in text
+
+
 def test_check_remote_reports_missing_asset(example_repo: Path, tmp_path: Path) -> None:
     expected = tmp_path / "expected"
     expected.mkdir()
