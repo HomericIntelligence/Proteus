@@ -70,6 +70,7 @@ jobs:
     # preflight/build have contents: read, and publish jobs are skipped because
     # publish is false, so this dry-run never receives registry/release writes.
     permissions:
+      actions: read
       contents: write
       packages: write
       id-token: write
@@ -88,6 +89,7 @@ jobs:
     name: release-linux-x86
     if: github.ref_type == 'tag'
     permissions:
+      actions: read
       contents: write
       packages: write
       id-token: write
