@@ -5,11 +5,16 @@
 #
 # To update after an issue closes: tick the box in the plan AND flip the
 # matching entry here. The test enforces that the two stay in sync.
+#
+# The test accepts lowercase [x] and uppercase [X] checkboxes. Uppercase X is
+# valid GitHub-Flavored Markdown. The test normalizes the box to lowercase
+# before the compare.
+# An optional first argument overrides the plan path for fixture tests.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PLAN="$REPO_ROOT/docs/audit-2026-04-28/remediation-plan.md"
+PLAN="${1:-$REPO_ROOT/docs/audit-2026-04-28/remediation-plan.md}"
 
 [ -f "$PLAN" ] || { echo "FAIL: plan not found: $PLAN"; exit 1; }
 
@@ -49,9 +54,9 @@ declare -A SEEN=()
 
 # Parse every checkbox bullet: capture the box char and the trailing text.
 while IFS= read -r line; do
-  # matches '- [x] text' or '- [ ] text'
-  if [[ "$line" =~ ^-\ \[([ x])\]\ (.*)$ ]]; then
-    box="${BASH_REMATCH[1]}"
+  # Match '- [x] text', '- [X] text', or '- [ ] text'. GFM permits uppercase X.
+  if [[ "$line" =~ ^-\ \[([ xX])\]\ (.*)$ ]]; then
+    box="${BASH_REMATCH[1],,}"   # Normalize [X] to x before the EXPECT compare.
     text="${BASH_REMATCH[2]}"
     k="$(key_for "$text")"
     [ -z "$k" ] && continue                 # non-tracked checkbox (none expected)
